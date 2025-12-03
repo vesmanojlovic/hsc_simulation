@@ -1,0 +1,9 @@
+# Build artifacts
+build/
+hsc_simulation
+
+# Simulation results
+*.csv
+
+# Config file (if you want to provide a template but not track local changes)
+# config.cfg
