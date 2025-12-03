@@ -1,0 +1,40 @@
+simulation:
+  n_sims: 10000
+  date: "2021_10_27"
+
+run_modes:
+  two_drivers_strong:
+    two_drivers: true
+    relative_fitness: 1.20
+    tcl1a_simulation: false
+    tcl1a_activation_rate: 0.0
+  two_drivers_weak:
+    two_drivers: true
+    relative_fitness: 0.80
+    tcl1a_simulation: false
+    tcl1a_activation_rate: 0.0
+  tcl1a:
+    two_drivers: false
+    tcl1a_simulation: true
+    tcl1a_activation_rate: 0.05
+    relative_fitness: 1.0
+
+parameters:
+  n_hsc_clones: 500
+  hsc_clone_size: 200
+  hsc_division_rate: 0.33
+  driver_mutation_rate: 0.0002
+  passenger_mutation_rate: 0.006
+  number_of_cycles: 90
+  dt: 1.0
+  fitness:
+    dnmt:
+      alpha: 10.0
+      beta: 25.0
+    tcl1a:
+      alpha: 10.0
+      beta: 25.0
+  summary:
+    clone_size_to_vaf: 0.5
+    coverage: 38
+    alt_read_min: 2

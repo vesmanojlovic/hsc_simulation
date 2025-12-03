@@ -1,16 +1,24 @@
 include("./simulation.jl")
 using CSV
+using YAML
 
-#date = "2021_05_03"
-#results = HscSim.main(10000)
-#show(results)
-#CSV.write("HSC_sim_results_$date.csv", results, delim = "\t")
+config = YAML.load_file("config.yml")
 
-date = "2021_10_27"
-results = HscSim.main(10000, true, 1.20)
-show(results)
-CSV.write("HSC_sim_results_two_drivers_tet2_strong_$date.csv", results, delim = "\t")
+date = config["simulation"]["date"]
+n_sims = config["simulation"]["n_sims"]
 
-results = HscSim.main(10000, true, 0.80)
-show(results)
-CSV.write("HSC_sim_results_two_drivers_tet2_weak_$date.csv", results, delim = "\t")
+for (run_name, run_params) in config["run_modes"]
+    println("Running simulation: ", run_name)
+
+    results = HscSim.main(
+        n_sims;
+        two_drivers=run_params["two_drivers"],
+        relative_fitness_between_drivers=run_params["relative_fitness"],
+        tcl1a_simulation=run_params["tcl1a_simulation"],
+        tcl1a_activation_rate=run_params["tcl1a_activation_rate"],
+        parameters=config["parameters"]
+    )
+
+    show(results)
+    CSV.write("HSC_sim_results_$(run_name)_$date.csv", results, delim = "\t")
+end

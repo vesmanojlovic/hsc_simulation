@@ -13,11 +13,11 @@ mutable struct HSC
     driverLabel::Vector{Union{Missing, String}}
 end
 
-function HSC()
+function HSC(p::Dict)
     return HSC(
-        [200],
+        [p["hsc_clone_size"]],
         [0.],
-        0.33,
+        p["hsc_division_rate"],
         [false],
         [8.],
         [0],
@@ -59,19 +59,20 @@ mutable struct Blood
     average_fitness::Float64
 end
 
-function Blood(n_hsc_clones = 500)
+function Blood(p::Dict)
+    n_hsc_clones = p["n_hsc_clones"]
     b = Blood(
         n_hsc_clones, 
         Vector{HSC}(undef, n_hsc_clones),
-        [n_hsc_clones * 200],  # 500 clone with 200 cells each to start
-        .0002, # not needed
-        .006,
+        [n_hsc_clones * p["hsc_clone_size"]],
+        p["driver_mutation_rate"],
+        p["passenger_mutation_rate"],
         0,
         0.
     )
 
     for i in range(1, stop = n_hsc_clones)
-        b.clones[i] = HSC()
+        b.clones[i] = HSC(p)
     end
 
     return b
@@ -98,13 +99,13 @@ function cycle(b::Blood, dt::Float64, acquire_driver::Bool, driver_alpha::Float6
             idx += 1
         end
 
-        clone_fractions = clone_sizes * 1. / sum(clone_sizes)
-
-        #println("clone_vafs = ")
-        #println(clone_vafs)
-        #acquiring_clone_idx = clone_idx[rand(1:length(clone_idx))]
-        acquiring_clone_idx = clone_idx[rand(Categorical(clone_fractions))]
-        #println("Now acquiring driver")
+        if isempty(clone_idx)
+            # all clones have drivers or are extinct, so no driver can be acquired.
+            acquire_driver = false
+        else
+            clone_fractions = clone_sizes * 1. / sum(clone_sizes)
+            acquiring_clone_idx = clone_idx[rand(Categorical(clone_fractions))]
+        end
     end
 
     idx = 1
@@ -120,13 +121,10 @@ function cycle(b::Blood, dt::Float64, acquire_driver::Bool, driver_alpha::Float6
             minRate = birthRate / (birthRate + deathRate)
 
             if minRate < 0. || minRate > 1 || isnan(minRate)
-                #throw(DomainError(minRate, "minRate needs to be between 0 and 1"))
                 printfmt("birthRate = {:.3f} \n", birthRate)
                 printfmt("deathRate = {:.3f} \n", deathRate)
                 throw(error("minRate is nan"))
             end
-
-            #printfmt("minRate = {:.3f} \n", minRate)
 
             if rand(Bernoulli(minRate))
                 birth(c, birthRate)
@@ -135,21 +133,11 @@ function cycle(b::Blood, dt::Float64, acquire_driver::Bool, driver_alpha::Float6
                 death(c, deathRate)
             end
         else
-            birth(c, birthRate) # if birthRate and deathRate == 0, then doesn't update clone cell count
+            birth(c, birthRate)
         end
 
-        #if rand(Bernoulli(min(1.0, last(c.count) * b.driver_mutation_rate * dt))) && b.n_drivers == 0 # driver mutation rate
-        #    fitness = rand(Beta(4, 16)) # mean of .2
-        #    driverMutate(c, fitness)
-        #    b.n_drivers += 1
-        #else
-        #    noDriverMutate(c)
-        #end
-
         if acquire_driver && idx == acquiring_clone_idx 
-            fitness = rand(Beta(driver_alpha, driver_beta)) # mean of .0025
-            #fitness = rand(Beta(5, 1995)) # mean of .0025
-            #fitness = rand(Beta(1, 99)) # mean of .01
+            fitness = rand(Beta(driver_alpha, driver_beta))
             driverMutate(c, fitness, driver_label)
             b.n_drivers += 1
         else
@@ -163,14 +151,12 @@ function cycle(b::Blood, dt::Float64, acquire_driver::Bool, driver_alpha::Float6
 
         idx += 1
     end
-    #b.average_fitness = average_fitness / b.n_hsc_clones
-    #printfmt("b.average_fitness = {:.3f} \n", b.average_fitness)
-    #printfmt("rate_births = {:.3f} \n", rate_births / length(b.clones))
     push!(b.n_blood_cells, n_blood_cells)
-    #printfmt("now have {:d} total blood cells\n", last(b.n_blood_cells))
 end
 
-function cycleLifetime(b::Blood, cycles::Int64 = 90, dt::Float64 = 1.)
+function cycleLifetime(b::Blood, p::Dict)
+    cycles = p["number_of_cycles"]
+    dt = p["dt"]
     cycle_to_acquire_driver = rand(10:cycles)
     for i in 1:cycles
         acquire_driver = cycle_to_acquire_driver == i
@@ -178,13 +164,15 @@ function cycleLifetime(b::Blood, cycles::Int64 = 90, dt::Float64 = 1.)
     end
 end
 
-function cycleLifetimeTwoDrivers(b::Blood, cycles::Int64 = 90, dt::Float64 = 1., relative_fitness_between_drivers = 1.20)
+function cycleLifetimeTwoDrivers(b::Blood, p::Dict, relative_fitness_between_drivers::Float64)
+    cycles = p["number_of_cycles"]
+    dt = p["dt"]
     cycle_to_acquire_dnmt_driver = rand(10:cycles)
     cycle_to_acquire_tet_driver = rand(10:cycles)
 
-    dnmt_driver_alpha = 10.0
-    dnmt_driver_beta = 25.0
-    tet_relative_fitness = relative_fitness_between_drivers # tet is stronger or weaker than dnmta by this amount
+    dnmt_driver_alpha = p["fitness"]["dnmt"]["alpha"]
+    dnmt_driver_beta = p["fitness"]["dnmt"]["beta"]
+    tet_relative_fitness = relative_fitness_between_drivers
     tet_driver_alpha = dnmt_driver_alpha * tet_relative_fitness
     tet_driver_beta = (dnmt_driver_beta + dnmt_driver_alpha) - tet_driver_alpha
     for i in 1:cycles
@@ -198,6 +186,38 @@ function cycleLifetimeTwoDrivers(b::Blood, cycles::Int64 = 90, dt::Float64 = 1.,
             cycle(b, dt, false)
         end
 
+    end
+end
+
+function cycleLifetimeWithTCL1A(b::Blood, p::Dict, relative_fitness_between_drivers::Float64, tcl1a_activation_rate_per_year::Float64)
+    cycles = p["number_of_cycles"]
+    dt = p["dt"]
+    cycle_to_acquire_dnmt_driver = rand(10:cycles)
+    cycle_to_acquire_tet_driver = rand(10:cycles)
+
+    dnmt_driver_alpha = p["fitness"]["dnmt"]["alpha"]
+    dnmt_driver_beta = p["fitness"]["dnmt"]["beta"]
+    tet_relative_fitness = relative_fitness_between_drivers
+    tet_driver_alpha = dnmt_driver_alpha * tet_relative_fitness
+    tet_driver_beta = (dnmt_driver_beta + dnmt_driver_alpha) - tet_driver_alpha
+
+    tcl1a_driver_alpha = p["fitness"]["tcl1a"]["alpha"]
+    tcl1a_driver_beta = p["fitness"]["tcl1a"]["beta"]
+
+    for i in 1:cycles
+        acquire_dnmt_driver = cycle_to_acquire_dnmt_driver == i
+        acquire_tet_driver = cycle_to_acquire_tet_driver == i
+        acquire_tcl1a_driver = rand() < tcl1a_activation_rate_per_year
+        
+        if acquire_dnmt_driver
+            cycle(b, dt, true, dnmt_driver_alpha, dnmt_driver_beta, "dnmt")
+        elseif acquire_tet_driver
+            cycle(b, dt, true, tet_driver_alpha, tet_driver_beta, "tet")
+        elseif acquire_tcl1a_driver
+            cycle(b, dt, true, tcl1a_driver_alpha, tcl1a_driver_beta, "tcl1a")
+        else
+            cycle(b, dt, false)
+        end
     end
 end
 
@@ -229,7 +249,6 @@ end
 function birth(cell::HSC, rate::Float64)
     if rate > 0
         push!(cell.count, last(cell.count) + rand(Poisson(Float64(rate))))
-        #printfmt("birth rate {:.2f}; count is now: {:d}\n", rate, last(cell.count))
     else
         push!(cell.count, last(cell.count))
     end
@@ -243,27 +262,14 @@ function death(cell::HSC, rate::Float64)
     end
     count = count > 0 ? count : 0
     push!(cell.count, count)
-    #printfmt("death rate {:.2f}; count is now: {:d}\n", rate, last(cell.count))
 end
 
-function summarizeCyclesCompetingClones(b::Blood, dt::Float64 = 1., sim_index::Int64 = 1)
+function summarizeCyclesCompetingClones(b::Blood, p::Dict, sim_index::Int64 = 1)
     has_driver = false
-    driver_index = 0
-    driver_birth = 0
-    driver_age = 0
-    passengers_before_driver = 0
-    passengers_before_driver_censored = 0
-    fitness = 0.
-    lastVAF = 0.
-    prevVAF = 0.
-    deltaVAF = 0.
-
-    clone_size_to_vaf = 0.5
-
-    clone_count = 0
-
-    coverage = 38
-    alt_read_min = 2
+    dt = p["dt"]
+    clone_size_to_vaf = p["summary"]["clone_size_to_vaf"]
+    coverage = p["summary"]["coverage"]
+    alt_read_min = p["summary"]["alt_read_min"]
 
     driver_index = Int64[]
     driver_birth = Int64[]
@@ -275,14 +281,11 @@ function summarizeCyclesCompetingClones(b::Blood, dt::Float64 = 1., sim_index::I
     passengers_before_driver = Int64[]
     passengers_before_driver_censored = Int64[]
 
-    # params
-    years_back = 10
     for c in b.clones
         if any(c.fitness .!= 0)
-            #println("found driver variant")
             has_driver = true
             passengers_before_driver_censored_val = 0
-            push!(driver_index, findall(c.fitness .!= 0)[1]) # time of driver event
+            push!(driver_index, findall(c.fitness .!= 0)[1])
             push!(driver_label, last(c.driverLabel))
             push!(driver_birth, last(driver_index) * dt)
             push!(driver_age, length(c.division) * dt - last(driver_birth))
@@ -291,24 +294,16 @@ function summarizeCyclesCompetingClones(b::Blood, dt::Float64 = 1., sim_index::I
             push!(clone_count, last(c.count))
             push!(lastVAF, clone_size_to_vaf * last(clone_count) / last(b.n_blood_cells))
             if isnan(last(lastVAF))
-                printfmt("last(c.count) = {:.3f} \n", last(c.count))
-                printfmt("last(b.n_blood_cells) = {:.3f} \n", last(b.n_blood_cells))
+                push!(lastVAF, 0.0) # Correct NaN VAF if n_blood_cells is 0
             end
-            #if lastVAF < threshold_of_detection
-            #    passengers_before_driver_censored = 0
-            #end
 
-            for p in 1:last(passengers_before_driver)
+            for passenger in 1:last(passengers_before_driver)
                 passenger_is_observed = rand(Binomial(coverage, last(lastVAF))) >= alt_read_min
                 if passenger_is_observed
                     passengers_before_driver_censored_val += 1
                 end
             end
-
             push!(passengers_before_driver_censored, passengers_before_driver_censored_val)
-
-            #prevVAF = clone_size_to_vaf * c.count[length(c.count) - years_back] / b.n_blood_cells[length(c.count) - years_back]
-            #deltaVAF = (lastVAF - prevVAF) / float(years_back)
         end
     end
 
@@ -323,19 +318,21 @@ function summarizeCyclesCompetingClones(b::Blood, dt::Float64 = 1., sim_index::I
             passengers_before_driver_censored = passengers_before_driver_censored,
             fitness = fitness,
             lastVAF = lastVAF,
-            prevVAF = repeat([missing], length(driver_index)), # not implemented yet
-            deltaVAF = repeat([missing], length(driver_index)), # not implemented yet
             cloneCount = clone_count,
             nBloodCells = repeat([last(b.n_blood_cells)], length(driver_index))
         )
     else
         return false
     end
-
 end
 
-function summarizeCycles(b::Blood, dt::Float64 = 1.)
+function summarizeCycles(b::Blood, p::Dict)
     has_driver = false
+    dt = p["dt"]
+    clone_size_to_vaf = p["summary"]["clone_size_to_vaf"]
+    coverage = p["summary"]["coverage"]
+    alt_read_min = p["summary"]["alt_read_min"]
+    
     driver_index = 0
     driver_birth = 0
     driver_age = 0
@@ -343,24 +340,13 @@ function summarizeCycles(b::Blood, dt::Float64 = 1.)
     passengers_before_driver_censored = 0
     fitness = 0.
     lastVAF = 0.
-    prevVAF = 0.
-    deltaVAF = 0.
-
-    clone_size_to_vaf = 0.5
-
     clone_count = 0
 
-    coverage = 38
-    alt_read_min = 2
-
-    # params
-    years_back = 10
     for c in b.clones
         if any(c.fitness .!= 0)
-            #println("found driver variant")
             has_driver = true
             passengers_before_driver_censored = 0
-            driver_index = findall(c.fitness .!= 0)[1] # time of driver event
+            driver_index = findall(c.fitness .!= 0)[1]
             driver_birth = driver_index * dt
             driver_age = length(c.division) * dt - driver_birth
             passengers_before_driver = c.passengers[(driver_index - 1)]
@@ -368,22 +354,15 @@ function summarizeCycles(b::Blood, dt::Float64 = 1.)
             clone_count = last(c.count)
             lastVAF = clone_size_to_vaf * clone_count / last(b.n_blood_cells)
             if isnan(lastVAF)
-                printfmt("last(c.count) = {:.3f} \n", last(c.count))
-                printfmt("last(b.n_blood_cells) = {:.3f} \n", last(b.n_blood_cells))
+                lastVAF = 0.0
             end
-            #if lastVAF < threshold_of_detection
-            #    passengers_before_driver_censored = 0
-            #end
 
-            for p in 1:passengers_before_driver
+            for passenger in 1:passengers_before_driver
                 passenger_is_observed = rand(Binomial(coverage, lastVAF)) >= alt_read_min
                 if passenger_is_observed
                     passengers_before_driver_censored += 1
                 end
             end
-
-            prevVAF = clone_size_to_vaf * c.count[length(c.count) - years_back] / b.n_blood_cells[length(c.count) - years_back]
-            deltaVAF = (lastVAF - prevVAF) / float(years_back)
         end
     end
 
@@ -397,66 +376,58 @@ function summarizeCycles(b::Blood, dt::Float64 = 1.)
             :passengers_before_driver_censored => passengers_before_driver_censored,
             :fitness => fitness,
             :lastVAF => lastVAF,
-            :prevVAF => prevVAF,
-            :deltaVAF => deltaVAF,
             :cloneCount => clone_count,
             :nBloodCells => last(b.n_blood_cells)
         )
     else
         return false
     end
-
 end
 
-
-function main(n_sims::Int64 = 1000, two_drivers = false, relative_fitness_between_drivers = 1.20)
-    results = DataFrame(
-        driver_index = Int64[],
-        driver_birth = Int64[],
-        driver_age = Int64[],
-        driver_label = Union{String, Missing}[],
-        passengers_before_driver = Int64[],
-        passengers_before_driver_censored = Int64[],
-        fitness = Float64[],
-        lastVAF = Float64[],
-        prevVAF = Union{Float64, Missing}[],
-        deltaVAF = Union{Float64, Missing}[],
-        cloneCount = Int64[],
-        nBloodCells = Int64[]
-    )
-
+function main(n_sims::Int64; two_drivers::Bool, relative_fitness_between_drivers::Float64, tcl1a_simulation::Bool, tcl1a_activation_rate::Float64, parameters::Dict)
     df_list = []
-
-    number_of_cycles = 90
-    dt = 1.
+    results_list = []
 
     for i in 1:n_sims
         if i % 100 == 0
             printfmtln("completed {:d} of {:d} iterations", i, n_sims)
         end
-        b = Blood()
+        b = Blood(parameters)
         if two_drivers
-            cycleLifetimeTwoDrivers(b, number_of_cycles, dt, relative_fitness_between_drivers)
-            r = summarizeCyclesCompetingClones(b, dt, i)
-            push!(df_list, r)
-        else 
-            cycleLifetime(b, number_of_cycles, dt)
-            r = summarizeCycles(b, dt)
+            cycleLifetimeTwoDrivers(b, parameters, relative_fitness_between_drivers)
+            r = summarizeCyclesCompetingClones(b, parameters, i)
             if typeof(r) != Bool
-                push!(results, r)
+                push!(df_list, r)
+            end
+        elseif tcl1a_simulation
+            cycleLifetimeWithTCL1A(b, parameters, relative_fitness_between_drivers, tcl1a_activation_rate)
+            r = summarizeCyclesCompetingClones(b, parameters, i)
+            if typeof(r) != Bool
+                push!(df_list, r)
+            end
+        else 
+            cycleLifetime(b, parameters)
+            r = summarizeCycles(b, parameters)
+            if typeof(r) != Bool
+                push!(results_list, r)
             end
         end
 
     end
 
-    #results = reduce(vcat, pmap(x-> b = Blood();cycleLifetime(b, number_of_cycles, dt); summarizeCycles(b, dt), 1:n_sims))
-
-    if two_drivers
-        return reduce(vcat, df_list)
+    if two_drivers || tcl1a_simulation
+        if !isempty(df_list)
+            return reduce(vcat, df_list)
+        else
+            return DataFrame()
+        end
     else
-        return results
+        if !isempty(results_list)
+            return DataFrame(results_list)
+        else
+            return DataFrame()
+        end
     end
 end
-
 
 end
